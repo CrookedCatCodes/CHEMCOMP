@@ -5,8 +5,8 @@ class Accretion(object):
     """Base class of the Accretion model."""
 
     def __init__(self, config=None):
-        self.m_dot_a = 0
-        self.m_dot_c = 0
+        self.m_dot_a = 0.0
+        self.m_dot_c = 0.0
         self.m_dot = self.m_dot_a + self.m_dot_c
         self.M_z = np.zeros(2)
         self.name = "DefaultAccretion"
