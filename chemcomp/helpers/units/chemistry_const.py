@@ -49,6 +49,9 @@ KAlSi3O8temp = 1006
 TiOtemp = 2000
 Al2O3temp = 1653
 VOtemp = 1423
+Orgtemp = 350     # refractory organics soot line (Houge et al. 2025)
+C2H2temp = 70     # C2H2 condensation temperature (same as CO2)
+Traptemp = 130    # amorphous H2O ice crystallization ("volcano line", Williams et al. 2025)
 
 MassO = 16.0
 MassH = 1.0
@@ -84,3 +87,4 @@ MassKAlSi3O8 = MassK + MassAl + 3 * MassSi + 8 * MassO
 MassTiO = MassTi + MassO
 MassAl2O3 = 2 * MassAl + 3 * MassO
 MassVO = MassV + MassO
+MassC2H2 = 2 * MassC + 2 * MassH

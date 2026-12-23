@@ -37,8 +37,8 @@ class Accretion(object):
 
     def update_z(self):
         """update the total mass of heavy elements that have been accreted."""
-        self.M_z[0] += np.sum(self.m_dot_c_chem[0, :-7] * self.planet.h)
-        self.M_z[1] += np.sum(self.m_dot_a_chem[0, :-7] * self.planet.h)
+        self.M_z[0] += np.sum(self.m_dot_c_chem[0, :-12] * self.planet.h)
+        self.M_z[1] += np.sum(self.m_dot_a_chem[0, :-12] * self.planet.h)
 
     def remove_mass_from_flux(self):
         pass

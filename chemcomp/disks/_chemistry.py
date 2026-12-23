@@ -22,6 +22,10 @@ T_array = np.array(
         MgSiO3temp,
         Al2O3temp,
         TiOtemp,
+        Orgtemp,
+        C2H2temp,
+        Traptemp,
+        Traptemp,
     ]
 )
 T_array = T_array[:, np.newaxis]
@@ -47,6 +51,10 @@ elmasses = np.array(
         1,  # dummy not used (to match dimensions)
         1,  # dummy not used (to match dimensions)
         1,  # dummy not used (to match dimensions)
+        1,  # added dummy not used (to match dimensions)
+        1,  # added dummy not used (to match dimensions)
+        1,  # added dummy not used (to match dimensions)
+        1,  # added dummy not used (to match dimensions)
     ],
 )
 
@@ -93,6 +101,10 @@ def split_molecules(abundances_inp):
         TotMassMgSiO3,
         TotMassAl2O3,
         TotMassTiO,
+        TotMassOrg,
+        TotMassC2H2,
+        TotMassCO_trap,
+        TotMassCO2_trap,
     ) = abundances_inp
 
     TotC = (
@@ -100,6 +112,9 @@ def split_molecules(abundances_inp):
         + TotMassCH4 * MassC / MassCH4
         + TotMassCO2 * MassC / MassCO2
         + TotMassC * MassC / MassC
+        + (TotMassOrg + TotMassC2H2) * 2.0 * MassC / MassC2H2
+        + TotMassCO_trap * MassC / MassCO
+        + TotMassCO2_trap * MassC / MassCO2
     )
     TotO = (
         TotMassCO * MassO / MassCO
@@ -114,6 +129,8 @@ def split_molecules(abundances_inp):
         + TotMassKAlSi3O8 * 8 * MassO / MassKAlSi3O8
         + TotMassNaAlSi3O8 * 8 * MassO / MassNaAlSi3O8
         + TotMassVO * MassO / MassVO
+        + TotMassCO_trap * MassO / MassCO
+        + TotMassCO2_trap * 2.0 * MassO / MassCO2
     )
     TotFe = (
         TotMassFe3O4 * 3.0 * MassFe / MassFe3O4
@@ -149,6 +166,7 @@ def split_molecules(abundances_inp):
         + TotMassH2O * 2.0 * MassH / MassH2O
         + TotMassNH3 * 3 * MassH / MassNH3
         + TotMassH2S * 2 * MassH / MassH2S
+        + (TotMassOrg + TotMassC2H2) * 2.0 * MassH / MassC2H2
     )
     # Note how the last entry of the array is TotH_mol
     return np.array(
@@ -215,6 +233,10 @@ def calc_composition(
             np.zeros_like(rest),  # dummy not used (to match dimensions)
             np.zeros_like(rest),  # dummy not used (to match dimensions)
             np.zeros_like(rest),  # dummy not used (to match dimensions)
+            np.zeros_like(rest),
+            np.zeros_like(rest),
+            np.zeros_like(rest),
+            np.zeros_like(rest),
         ],
     )
 
@@ -257,6 +279,8 @@ class Chemistry:
 
         self.HeHabu = HeHabu0 * 10 ** float(config.get("HeH", 0.0))
         self.f_H2 = 1 / (2 * self.HeHabu + 1)
+        self.paper3_chem = bool(config.get("paper3_chem", False))
+        self.trap_frac = float(config.get("trap_frac", 0.5))
 
         self.elabu_init = np.array(
             [
@@ -279,6 +303,10 @@ class Chemistry:
                 0,  # dummy not used (to match dimensions)
                 0,  # dummy not used (to match dimensions)
                 0,  # dummy not used (to match dimensions)
+                0,
+                0,
+                0,
+                0,
             ],
         )
         # compute temperature independent abu
@@ -307,12 +335,33 @@ class Chemistry:
         self.abuTiO = 1 * self.TiHabu
         self.abuVO = 1 * self.VHabu
         self.abuAl2O3 = 0.5 * (self.AlHabu - (self.KHabu + self.NaHabu))
+        
+        co_total = float(config.get("CO_frac", 0.45)) * self.CHabu
+        co2_total = float(config.get("CO2_frac", 0.1)) * self.CHabu
+        c_total = float(config.get("C_frac", 0.2)) * self.CHabu
+
+        if self.paper3_chem:
+            self.abuC = 0.0
+            self.abuOrg = 0.5 * c_total
+            self.abuC2H2 = 0.0
+            self.abuCO = (1.0 - self.trap_frac) * co_total
+            self.abuCO_trap = self.trap_frac * co_total
+            self.abuCO2 = (1.0 - self.trap_frac) * co2_total
+            self.abuCO2_trap = self.trap_frac * co2_total
+        else:
+            self.abuC = c_total
+            self.abuOrg = 0.0
+            self.abuC2H2 = 0.0
+            self.abuCO = co_total
+            self.abuCO_trap = 0.0
+            self.abuCO2 = co2_total
+            self.abuCO2_trap = 0.0
 
         self.abuH2O = self.OHabu - (
             3 * self.abuMgSiO3
             + 4 * self.abuMg2SiO4
-            + self.abuCO
-            + 2 * self.abuCO2
+            + co_total
+            + 2 * co2_total
             + 3 * self.abuFe2O3
             + 4 * self.abuFe3O4
             + self.abuTiO
@@ -323,8 +372,11 @@ class Chemistry:
         )
 
         assert np.isclose(
-            self.abuC + self.abuCO + self.abuCO2 + self.abuCH4, self.CHabu
-        ), "Broken chem model, we loose or gain C"
+            self.abuC + 2 * self.abuOrg + 2 * self.abuC2H2
+            + self.abuCO + self.abuCO_trap
+            + self.abuCO2 + self.abuCO2_trap + self.abuCH4,
+            self.CHabu,
+                         ), "Broken chem model, we loose or gain C"
 
         self.abu_array = np.array(
             [
@@ -347,6 +399,10 @@ class Chemistry:
                 self.abuMgSiO3,
                 self.abuAl2O3,
                 self.abuTiO,
+                self.abuOrg,
+                self.abuC2H2,
+                self.abuCO_trap,
+                self.abuCO2_trap,
             ]
         )
 
@@ -371,15 +427,21 @@ class Chemistry:
                 MassMgSiO3,
                 MassAl2O3,
                 MassTiO,
+                MassC2H2,
+                MassC2H2,
+                MassCO,
+                MassCO2
             ]
         )
 
         self.M_array = M_array[:, np.newaxis]
+        self.mask_array = np.ones((2, 23), dtype=int)
+        self.mask_array[0, :14] = 0
 
         self.gamma = 1.4
         # important for outputing:
-        self.mask_array = np.ones((2, 19), dtype=int)
-        self.mask_array[0, :-5] = 0  # set the unactive dimensions of chemistry model
+        #self.mask_array = np.ones((2, 19), dtype=int)
+        #self.mask_array[0, :-5] = 0  # set the unactive dimensions of chemistry model
         # there is one molecules type more then there are elements
 
         self.mu = 2.3
@@ -611,6 +673,7 @@ class Chemistry:
 
         TotH_mol_test = (
             self.abuCH4 * 4.0 + self.abuH2O * 2.0 + self.abuNH3 * 3 + self.abuH2S * 2
+            + (self.abuOrg + self.abuC2H2) * 2.0
         )
         abu_mol_test = (self.abu_array * self.M_array.squeeze()).sum() - TotH_mol_test
         abu_asp_test = (self.elabu_init * elmasses).sum()
@@ -623,7 +686,7 @@ class Chemistry:
         chem_gas_test, restH = calc_composition(
             abu_gas_test, solid=False, He_Mbg=self.He_Mbg
         )
-        elabus_heavy_chem_test = np.sum(chem_gas_test[0, 0, :-7])
+        elabus_heavy_chem_test = np.sum(chem_gas_test[0, 0, :12])
         assert np.isclose(
             chem_gas_test[0, 1, 1:].sum(), elabus_heavy_chem_test + restH
         ), "error in chemistry, total sum of elemental mass abundancies is not equal to the total sum of molecular mass abundancies."
@@ -640,7 +703,7 @@ class Chemistry:
             chem_solid_test, restH = calc_composition(
                 abu_solid_test, solid=True, He_Mbg=self.He_Mbg
             )
-            elabus_heavy_chem_test = np.sum(chem_solid_test[0, 0, :-7])
+            elabus_heavy_chem_test = np.sum(chem_solid_test[0, 0, :12])
             assert np.isclose(
                 chem_solid_test[0, 1, 1:].sum(), elabus_heavy_chem_test + restH
             ), "error in chemistry, total sum of elemental mass abundancies is not equal to the total sum of molecular mass abundancies."
@@ -687,5 +750,13 @@ class Chemistry:
         )
         Masses_gas[0, :] = 1 / (1 + (self.dtg0 - Z))
         Masses_gas[1:, :] = Masses_gas[1:, :] * (self.dtg0 - Z) / (1 + (self.dtg0 - Z))
+
+        if self.paper3_chem:
+            Masses_gas[20, :] += Masses_gas[19, :]
+            Masses_gas[19, :] = 0.0
+            Masses_gas[1, :] += Masses_gas[21, :]
+            Masses_gas[21, :] = 0.0
+            Masses_gas[4, :] += Masses_gas[22, :]
+            Masses_gas[22, :] = 0.0
 
         return Masses_solid, Masses_gas

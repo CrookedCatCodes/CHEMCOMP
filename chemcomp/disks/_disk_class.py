@@ -413,25 +413,24 @@ class Disk(object):
 
         self.sigma_dust = np.sum(self.sigma_dust_components[:, 1, :], axis=1)
 
-        self.sigma_dust_components[:, 1, 0] = np.zeros_like(self.sigma_g)
-
         assert np.all(
             np.isclose(
                 (self.sigma_g + self.sigma_dust), sigma_g0 * (1.0 + self._chem.dtg0)
             )
         ), "error in chemistry: The total masses do not sum up correctly"
+        check_idx = 0 if self._chem.paper3_chem else 1
         assert np.all(
-            np.isclose(
-                (
-                    (
-                        self.sigma_dust_components[:, 1, :]
-                        + self.sigma_g_components[:, 1, :]
+         np.isclose(
+             (
+                 (
+                     self.sigma_dust_components[:, check_idx, :]
+                     + self.sigma_g_components[:, check_idx, :]
+                 )
+                 / (self.sigma_g + self.sigma_dust)[:, np.newaxis]
+             ).std(axis=0),
+             0,
                     )
-                    / (self.sigma_g + self.sigma_dust)[:, np.newaxis]
-                ).std(axis=0),
-                0,
-            )
-        ), "error in chemistry: The individual masses do not sum up to a constant value"
+                    ), "error in chemistry: The individual masses do not sum up to a constant value"
         assert np.all(
             np.isclose(
                 np.sum(
@@ -563,8 +562,8 @@ class Disk(object):
         DENSITY_ICE = 1.0
 
         if self._calculate_rho_solid:
-            msil = np.sum(self.sigma_dust_components[:, 1, 8:], axis=-1)
-            mice = np.sum(self.sigma_dust_components[:, 1, 1:8], axis=-1)
+            msil = np.sum(self.sigma_dust_components[:, 1, 8:20], axis=-1)
+            mice = np.sum(self.sigma_dust_components[:, 1, 1:8], axis=-1) + np.sum(self.sigma_dust_components[:, 1, 20:], axis=-1)
             # assert np.all(np.isclose(msil + mice, self.sigma_dust)), 'The internal ice densities do not add up correctly'
             self.rho_solid = (msil + mice) / (
                 msil / DENSITY_SILICATES + mice / DENSITY_ICE + 1e-90
@@ -738,10 +737,9 @@ class Disk(object):
         d = 3.0 * nu[:, np.newaxis]
         v = np.zeros(y.shape)
 
-        s = (
-            1 * self.sigdot
-        )  # if self.t < self.begin_photevap else np.zeros_like(self.sigdot)
-
+        s = self.sigdot_gas.copy()
+        #s = (# 1 * self.sigdot )  # if self.t < self.begin_photevap else np.zeros_like(self.sigdot)removed and below was added #
+           
         if hasattr(self, "sigdot_gas_acc"):
             s -= self.sigdot_gas_acc
             # checke das vorzeichen!
@@ -759,7 +757,11 @@ class Disk(object):
             * self.sigmin
             * self.chemistry_gas[:, 1, :]
         ) / dt
-        s = np.clip(s, -clip_val, clip_val)
+        #s = np.clip(s, -clip_val, clip_val) original line replaced with#
+        if self._chem.paper3_chem:
+            s = np.maximum(s, -np.maximum(clip_val, 0.0))
+        else:
+            s = np.clip(s, -clip_val, clip_val)
         #
         # Set boundary conditions
         #
@@ -817,6 +819,8 @@ class Disk(object):
         x = self.r
         y = 2.0 * np.pi * x[:, np.newaxis] * self.sigma_g_components[:, 1, :]
         self.sigdot = np.zeros(y.shape)
+        self.sigdot_gas = np.zeros(y.shape)
+        self.sigdot_dust = np.zeros(y.shape)
         # interpolate back to cell centers
         vr_dust = interp1d(
             self.r_i[1:-1], self.vr_dust, assume_sorted=True, fill_value="extrapolate"
@@ -842,32 +846,73 @@ class Disk(object):
                 self.f_m[:, np.newaxis] / self.a_1[:, np.newaxis]
                 + (1.0 - self.f_m[:, np.newaxis]) / self.a_0
             )
-        for i in included_icelines:  # exclude rest_mol
-            self.sigdot[icelines_mol[i] : -1, i] = sigdot_cond_const[
-                icelines_mol[i] : -1, i
-            ] / np.sqrt(np.squeeze(self._chem.M_array)[i])
-            self.sigdot[: icelines_mol[i], i] = (
-                2
+
+        if self._chem.paper3_chem:
+            one_way_map = {19: 20, 21: 1, 22: 4}
+            for i in included_icelines:
+                ice_idx = icelines_mol[i]
+                evap_raw = (
+                    2.0 * np.pi * x[:ice_idx]
+                    * self.sigma_dust_components[:ice_idx, 1, i]
+                    * np.abs(vr_dust[:ice_idx])
+                    / self._evap_width
+                )
+                max_evap = (
+                2.0 * np.pi * x[:ice_idx] * 0.9
+                * self.sigma_dust_components[:ice_idx, 1, i] / self.dt
+                )
+                evap = np.minimum(evap_raw, max_evap)
+
+                if i in one_way_map:
+                    dst = one_way_map[i]
+                    self.sigdot_dust[:ice_idx, i] -= evap
+                    self.sigdot_gas[:ice_idx, dst] += evap
+                else:
+                    self.sigdot_dust[:ice_idx, i] -= evap
+                    self.sigdot_gas[:ice_idx, i] += evap
+
+                    cond_raw = (
+                    sigdot_cond_const[ice_idx:-1, i]
+                    / np.sqrt(np.squeeze(self._chem.M_array)[i])
+                    )
+                    max_cond = (
+                    2.0 * np.pi * x[ice_idx:-1] * 0.9
+                    * self.sigma_g_components[ice_idx:-1, 1, i] / self.dt
+                    )
+                    cond = np.maximum(cond_raw, -max_cond)
+                    self.sigdot_gas[ice_idx:-1, i] += cond
+                    self.sigdot_dust[ice_idx:-1, i] -= cond
+
+
+        else:
+            for i in included_icelines:  # exclude rest_mol
+                self.sigdot[icelines_mol[i] : -1, i] = sigdot_cond_const[
+                    icelines_mol[i] : -1, i
+                ] / np.sqrt(np.squeeze(self._chem.M_array)[i])
+                self.sigdot[: icelines_mol[i], i] = (
+                    2
+                    * np.pi
+                    * x[: icelines_mol[i]]
+                    * self.sigma_dust_components[: icelines_mol[i], 1, i]
+                    * np.abs(vr_dust[: icelines_mol[i]])
+                    / self._evap_width
+                )
+
+            min_density = (
+                2.0
                 * np.pi
-                * x[: icelines_mol[i]]
-                * self.sigma_dust_components[: icelines_mol[i], 1, i]
-                * np.abs(vr_dust[: icelines_mol[i]])
-                / self._evap_width
+                * x[:, np.newaxis]
+                * 0.9
+                * np.minimum(
+                    self.sigma_dust_components[:, 1, :],
+                    self.sigma_g_components[:, 1, :],
+                )
             )
-
-        min_density = (
-            2.0
-            * np.pi
-            * x[:, np.newaxis]
-            * 0.9
-            * np.minimum(
-                self.sigma_dust_components[:, 1, :], self.sigma_g_components[:, 1, :]
+            self.sigdot = np.clip(
+                self.sigdot, -min_density / self.dt, min_density / self.dt
             )
-        )
-
-        self.sigdot = np.clip(
-            self.sigdot, -min_density / self.dt, min_density / self.dt
-        )  # do not transfer more then available in one timestep
+            self.sigdot_gas = self.sigdot
+            self.sigdot_dust = -self.sigdot
         return
 
     def calc_sigdot_photoevap(self):
@@ -928,9 +973,8 @@ class Disk(object):
         di = 0.5 * (d[1:] + d[:-1])[:, np.newaxis]
         vi = self.vr_dust[lmax[:-1], np.newaxis]
 
-        s = -self.sigdot[
-            lmax, 1:
-        ]  # if self.t < self.begin_photevap else np.zeros_like(self.sigdot[:, 1:])
+        # s = -self.sigdot[lmax, 1:]  # if self.t < self.begin_photevap else np.zeros_like(self.sigdot[:, 1:]) original line replaced with#
+        s = self.sigdot_dust[lmax, 1:].copy()
 
         if hasattr(self, "sigdot_peb_acc"):
             s -= self.sigdot_peb_acc[lmax, 1:]
@@ -944,7 +988,7 @@ class Disk(object):
                 * self.sigmin_peb
                 * self.chemistry_solid[lmax, 1, 1:]
             ) / dt
-            s = np.clip(s, -clip_val, clip_val)
+            #s = np.clip(s, -clip_val, clip_val) original line replaced with#
 
             #
             # Set boundary conditions
