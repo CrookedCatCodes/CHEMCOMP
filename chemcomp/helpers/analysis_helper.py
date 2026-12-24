@@ -297,7 +297,7 @@ class GrowthPlot:
 
         def M_Z_vs_M_a(o):
             return (
-                np.sum(self.data[o]["comp_a"][:, 0, :-12], axis=1)
+                np.sum(self.data[o]["comp_a"][:, 0, :12], axis=1)
                 / self.data[o]["M_a"]
                 * u.dimensionless_unscaled
             )
@@ -305,8 +305,8 @@ class GrowthPlot:
         def M_Z_vs_M(o):
             return (
                 np.sum(
-                    self.data[o]["comp_a"][:, 0, :-12]
-                    + self.data[o]["comp_c"][:, 0, :-12],
+                    self.data[o]["comp_a"][:, 0, :12]
+                    + self.data[o]["comp_c"][:, 0, :12],
                     axis=1,
                 )
                 / self.data[o]["M"]
@@ -315,13 +315,13 @@ class GrowthPlot:
 
         def M_Z(o):
             return np.sum(
-                self.data[o]["comp_a"][:, 0, :-12] + self.data[o]["comp_c"][:, 0, :-12],
+                self.data[o]["comp_a"][:, 0, :12] + self.data[o]["comp_c"][:, 0, :12],
                 axis=1,
             )
 
         def M_Z_vs_M_c(o):
             return (
-                np.sum(self.data[o]["comp_c"][:, 0, :-12], axis=1)
+                np.sum(self.data[o]["comp_c"][:, 0, :12], axis=1)
                 / self.data[o]["M_c"]
                 * u.dimensionless_unscaled
             )
